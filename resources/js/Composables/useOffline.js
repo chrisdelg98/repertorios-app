@@ -143,7 +143,7 @@ export async function cachePage(url) {
  * The screens the app is navigated with.
  *
  * A page is only cached in the shape it was last asked for, and the two shapes
- * are stored apart because Inertia answers with `Vary: X-Inertia`. Opening the
+ * are stored apart (see `pageCacheKey` in public/offline-sw.js). Opening the
  * app caches the dashboard as a document; nothing ever cached it as a payload,
  * so tapping Inicio from inside the app with no signal found nothing and fell
  * through to the browser's own error page.
@@ -154,6 +154,49 @@ export async function cachePage(url) {
 const SHELL = ['/dashboard', '/services', '/songs', '/calendar'];
 
 let shellWarmed = false;
+
+/** Which build the saved services were last fetched with. */
+const PAGES_BUILD_KEY = 'offline_pages_build';
+
+/**
+ * Fetch the saved services again after a deploy.
+ *
+ * A saved document names the scripts of the build it came from, and a new
+ * worker deletes those. Left alone, a service downloaded before an update
+ * would open as a blank screen the first time it was needed offline.
+ */
+async function refreshSavedServices() {
+    const build = usePage().version ?? '';
+
+    try {
+        if (localStorage.getItem(PAGES_BUILD_KEY) === build) return;
+
+        const services = [...await cachedPagePaths()].filter(path => /^\/services\/\d+$/.test(path));
+        let complete = true;
+
+        // One at a time: nobody is waiting for these.
+        for (const path of services) {
+            const response = await cachePage(path).catch(() => false);
+            // A service that no longer exists must not keep this running.
+            if (!response && !(await reachable())) complete = false;
+        }
+
+        if (complete) localStorage.setItem(PAGES_BUILD_KEY, build);
+    } catch {
+        // No storage: the copies refresh when each service is opened.
+    }
+}
+
+/** Settles once a service worker controls this page. */
+function workerInCharge() {
+    const container = navigator.serviceWorker;
+
+    if (!container || container.controller) return Promise.resolve();
+
+    return new Promise((resolve) => {
+        container.addEventListener('controllerchange', () => resolve(), { once: true });
+    });
+}
 
 /**
  * Pull the shell into the cache, once, quietly.
@@ -168,8 +211,17 @@ export function cacheShell() {
 
     shellWarmed = true;
 
-    const run = () => {
-        SHELL.forEach((url) => { cachePage(url).catch(() => {}); });
+    const run = async () => {
+        // On a first visit the worker is still installing, and anything
+        // fetched before it takes over goes past the cache.
+        await workerInCharge();
+
+        const saved = await Promise.all(SHELL.map(url => cachePage(url).catch(() => false)));
+
+        // Try again on the next screen rather than never.
+        if (saved.includes(false)) shellWarmed = false;
+
+        await refreshSavedServices();
     };
 
     if (typeof window.requestIdleCallback === 'function') {
@@ -187,6 +239,9 @@ export function cacheShell() {
  * or someone else's — with no sign that anything was wrong.
  */
 export async function forgetCachedPages() {
+    // Whoever comes next needs the shell saved again.
+    shellWarmed = false;
+
     if (typeof caches === 'undefined') return;
 
     try {

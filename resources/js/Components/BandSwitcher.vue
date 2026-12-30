@@ -3,7 +3,7 @@ import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
 import { usePage, router, Link } from '@inertiajs/vue3';
 import { useI18n } from 'vue-i18n';
 import Logo from '@/Components/Logo.vue';
-import { forgetCachedPages, useOffline } from '@/Composables/useOffline';
+import { cacheShell, forgetCachedPages, useOffline } from '@/Composables/useOffline';
 
 const props = defineProps({
     // Mobile header variant: smaller logo, tighter type.
@@ -55,7 +55,8 @@ function switchTo(band) {
          * it and left the app with nothing at all to fall back on. That is how
          * a tap on the band name turned the whole app into an error page.
          */
-        onSuccess: () => forgetCachedPages(),
+        // Then the new band's screens are saved in their place.
+        onSuccess: () => forgetCachedPages().then(cacheShell),
         onFinish: () => {
             switching.value = null;
             open.value = false;

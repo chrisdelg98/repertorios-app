@@ -18,7 +18,7 @@
  * Runs after `vite build`, because the worker does not exist until then.
  */
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 
 const FILENAME = 'app-sw.js';
 const BASE = '/build/';
@@ -54,6 +54,28 @@ const leftovers = [...source.matchAll(PRECACHE_ENTRY)]
 
 if (leftovers.length) {
     console.error(`[pwa] precache entries are still relative: ${leftovers.join(', ')}`);
+    process.exit(1);
+}
+
+// A precached script that statically imports one left out of the precache
+// cannot start offline, and nothing says so until someone opens a blank app.
+const precached = new Set([...source.matchAll(PRECACHE_ENTRY)].map(([, url]) => url));
+const STATIC_IMPORT = /(?:\bfrom|\bimport)\s*"(\.{1,2}\/[^"]+\.js)"/g;
+const missing = new Set();
+
+for (const url of precached) {
+    if (!url.startsWith(BASE) || !url.endsWith('.js')) continue;
+
+    const code = readFileSync(resolve(process.cwd(), 'public', url.slice(1)), 'utf8');
+
+    for (const [, specifier] of code.matchAll(STATIC_IMPORT)) {
+        const target = posix.join(posix.dirname(url), specifier);
+        if (!precached.has(target)) missing.add(`${url} -> ${target}`);
+    }
+}
+
+if (missing.size) {
+    console.error(`[pwa] these would not start offline:\n  ${[...missing].join('\n  ')}`);
     process.exit(1);
 }
 

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue';
 
 const props = defineProps({
     modelValue:  { type: String, default: '' },
@@ -20,26 +20,43 @@ const localValue = computed({
     set: (v) => emit('update:modelValue', v),
 });
 
+// Case and accents are ignored: "jesus" has to find "Jesús".
+const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
 const filteredSuggestions = computed(() => {
-    const q = (localValue.value ?? '').trim().toLowerCase();
-    if (q.length < 1) return [];
-    return props.suggestions
-        .filter(s => {
-            const lower = s.toLowerCase();
-            return lower.includes(q) && lower !== q;
-        })
-        .slice(0, props.maxResults);
+    const typed = (localValue.value ?? '').trim();
+    const q = fold(typed);
+    if (!q) return [];
+
+    // Only an identical spelling is left out. "palabra" still offers "Palabra",
+    // which is the duplicate this list exists to prevent.
+    const matches = props.suggestions
+        .map(s => ({ s, at: fold(s).indexOf(q) }))
+        .filter(({ s, at }) => at !== -1 && s !== typed);
+
+    // Names that start with what was typed come first.
+    return [...matches.filter(m => m.at === 0), ...matches.filter(m => m.at > 0)]
+        .slice(0, props.maxResults)
+        .map(m => m.s);
 });
 
 function pick(s) {
     localValue.value = s;
     open.value = false;
-    inputEl.value?.blur();
+    // Blurring trims the current value, so wait until that is the picked one:
+    // otherwise a trailing space puts back what was typed.
+    nextTick(() => inputEl.value?.blur());
 }
 
 function onFocus() { open.value = true; }
 
+function onInput(e) {
+    localValue.value = e.target.value;
+    open.value = true;
+}
+
 function onBlur() {
+    open.value = false;
     const trimmed = (localValue.value ?? '').trim();
     if (trimmed !== localValue.value) {
         localValue.value = trimmed;
@@ -58,15 +75,17 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick));
 
 <template>
     <div ref="rootEl" class="relative">
+        <!-- Bound by hand: v-model waits for IME composition to end, and Android's
+             predictive keyboard composes every word, so the list would lag. -->
         <input
             ref="inputEl"
-            v-model="localValue"
+            :value="localValue"
             type="text"
             :placeholder="placeholder"
             :maxlength="maxLength || undefined"
             autocomplete="off"
             @focus="onFocus"
-            @input="open = true"
+            @input="onInput"
             @blur="onBlur"
             class="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />

@@ -71,7 +71,9 @@ export default defineConfig({
             workbox: {
                 // Push handling lives in public/push-sw.js so the generated
                 // worker keeps its precaching and auto-update untouched.
-                importScripts: ['/push-sw.js'],
+                // offline-sw.js holds what a page answers with when it is
+                // neither reachable nor cached.
+                importScripts: ['/push-sw.js', '/offline-sw.js'],
                 // The worker is served from the root, so nothing inside it can
                 // be relative to /build/ any more: the runtime goes inline
                 // instead of a sibling chunk, and precache URLs get the prefix
@@ -111,9 +113,10 @@ export default defineConfig({
                          * have — on a working connection nobody notices, and in the
                          * church nobody waits.
                          *
-                         * The document and the Inertia payload for one URL are
-                         * stored apart on their own, because Inertia answers with
-                         * `Vary: X-Inertia` and the Cache API honours it.
+                         * The document and the Inertia payload for one URL need
+                         * separate keys. `Vary: X-Inertia` is not enough: Chrome
+                         * keeps one entry per URL, so whichever was saved last
+                         * replaced the other.
                          */
                         urlPattern: ({ url, request, sameOrigin }) =>
                             sameOrigin
@@ -133,13 +136,23 @@ export default defineConfig({
                             cacheName: 'pages-cache',
                             networkTimeoutSeconds: 3,
                             expiration: {
-                                maxEntries: 80,
+                                // Two per screen: document and payload.
+                                maxEntries: 160,
                                 maxAgeSeconds: 60 * 60 * 24 * 30,
                             },
                             // Only a real answer is worth keeping: a redirect or
                             // an error page would be served back as though it
                             // were the screen someone asked for.
                             cacheableResponse: { statuses: [200] },
+                            // Defined in public/offline-sw.js. These functions
+                            // are copied into the worker as text, so they can
+                            // only reach what is global there.
+                            plugins: [
+                                {
+                                    cacheKeyWillBeUsed: (params) => self.pageCacheKey(params),
+                                    cachedResponseWillBeUsed: (params) => self.offlinePage(params),
+                                },
+                            ],
                         },
                     },
                     {
@@ -177,6 +190,14 @@ export default defineConfig({
                  */
                 manualChunks(id) {
                     const path = id.split(sep).join('/');
+
+                    // The few lines every lazy import goes through. Rollup
+                    // had placed them inside the jsPDF chunk, so every screen
+                    // needed that file to start — and it is not precached,
+                    // which left the whole app blank with no signal.
+                    if (path.includes('vite/preload-helper') || path.includes('commonjsHelpers')) {
+                        return 'runtime';
+                    }
 
                     for (const dep of ['jspdf', 'html2canvas', 'canvg', 'dompurify']) {
                         if (path.includes(`node_modules/${dep}/`)) {

@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { Head, useForm, router, usePage } from '@inertiajs/vue3';
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import Autocomplete from '@/Components/Autocomplete.vue';
 import SongDetailSheet from '@/Components/SongDetailSheet.vue';
 import PlaylistOverlay from '@/Components/PlaylistOverlay.vue';
 import { serviceColor } from '@/Constants/serviceColors';
@@ -385,6 +386,18 @@ const isNewSong = computed(() =>
     search.value.trim() &&
     !props.song_versions.some(sv => sv.song_name.toLowerCase() === search.value.toLowerCase())
 );
+
+// Artists already in the band's library, one spelling each, so a new song
+// reuses the name instead of adding a variant of it.
+const availableArtists = computed(() => {
+    const map = new Map();
+    props.song_versions.forEach(sv => {
+        const name = (sv.artist ?? '').trim();
+        const key = name.toLowerCase();
+        if (name && !map.has(key)) map.set(key, name);
+    });
+    return [...map.values()].sort((a, b) => a.localeCompare(b));
+});
 
 const addForm = useForm({
     song_version_id: null,
@@ -1013,12 +1026,12 @@ function scheduleReorder() {
                             <!-- Artist -->
                             <div>
                                 <label class="block text-xs font-medium text-slate-600 mb-1">{{ t('songs.form.artist') }}</label>
-                                <input
+                                <Autocomplete
                                     v-model="addForm.artist"
-                                    type="text"
+                                    :suggestions="availableArtists"
                                     :placeholder="t('songs.form.artist_placeholder')"
-                                    maxlength="50"
-                                    class="w-full px-3 py-2 text-base rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    :max-length="50"
+                                    :max-results="3"
                                 />
                             </div>
 
